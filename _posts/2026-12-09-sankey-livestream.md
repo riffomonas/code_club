@@ -37,232 +37,189 @@ This work was supported, in part, by a grant from the National Institutes of Hea
 
 ```R
 library(tidyverse)
-library(glue)
-library(patchwork)
-library(UpSetR)
+library(readxl)
 
-## get data and format x ----
-
-groups <- c("Commensal", "Pathogen", "Probiotic")
-
-d <- glue("https://raw.githubusercontent.com/emmamglass/ProbioticsAndWomensHealth/refs/heads/main/Figures/Fig2/Fig2B/{groups}_rxn_anno.csv") %>%
-  read_csv(id = "group") %>%
-  select(group, reaction = Reaction) %>%
-  mutate(group = str_replace(group,
-                             "https.*Fig2B/(.*)_rxn_anno.csv", "\\1"),
-         reaction = tolower(reaction))
+# library(ggalluvial)
+# library(ggforce)
 
 
+# Get data and format ----
 
-## original bar plots ----
+download.file(
+  "https://static-content.springer.com/esm/art%3A10.1038%2Fs41564-026-02467-4/MediaObjects/41564_2026_2467_MOESM2_ESM.xlsx",
+  "source_data.xlsx"
+)
 
-panel_b <- d %>%
-  count(group) %>%
-  ggplot(aes(x = group, y = n,
-             label = scales::label_number(big.mark = ",")(n))) +
-  geom_col(width = 0.5, fill = "black") +
-  # geom_text(vjust = -0.3, size = 8, size.unit = "pt") +
-  geom_text(aes(y = n + 80), vjust = 0, size = 6, size.unit = "pt") +
-  labs(x = NULL, y = "Number of unique\nreactions across GENREs") +
-  scale_y_continuous(limits = c(0, 4600), expand = c(0, 0)) +
-  theme_classic()
+data <- read_excel("source_data.xlsx", sheet = "Fig 5C-H", skip = 1) %>%
+  pivot_longer(-c(Virus, Variant), names_to = "bnab", values_to = "ic80") %>%
+  rename_all(tolower) %>%
+  mutate(bnab = str_remove(bnab, "\\s?_ic80"),
+         ic80_bin = case_when(ic80 >= 25 ~ ">25",
+                              ic80 >= 10 ~ "10-25",
+                              ic80 >= 1 ~ "1-10",
+                              ic80 >= 0.1 ~ "0.1-1",
+                              ic80 >= 0 ~ "<0.1"),
+         ic80_bin = factor(ic80_bin, 
+                           levels = c(">25", "10-25", "1-10",
+                                      "0.1-1", "<0.1"))) %>%
+  filter(virus %in% c("V703_2372", "V703_0860") &
+           variant %in% c("D279A", "D279G", "D279Y", "N276I", "N276T")) %>%
+  mutate(virus_variant = factor(paste(virus, variant, sep = "\n"),
+                                levels = c("V703_0860\nN276T", "V703_0860\nN276I",
+                                           "V703_2372\nD279Y", "V703_2372\nD279G",
+                                           "V703_2372\nD279A"))) %>%
+  mutate(mean_ic80 = mean(ic80), .by = bnab) %>%
+  mutate(bnab = fct_reorder(bnab, mean_ic80),
+         index = 1:n()) %>%
+  select(-mean_ic80)
 
-panel_c <- d %>%
-  summarize(set = paste(group, collapse = "_", sep = ""), .by = reaction) %>%
-  count(set) %>%
-  filter(str_detect(set, "_")) %>%
-  mutate(to_add = if_else(set == "Commensal_Pathogen_Probiotic", 0, 2383),
-         n = n + to_add,
-         set = fct_reorder(set, -n)) %>%
-  ggplot(aes(x = set, y = n,
-             label = scales::label_number(big.mark = ",")(n))) +
-  geom_col(width = 0.5, fill = "black") +
-  # geom_text(vjust = -0.3, size = 8, size.unit = "pt") +
-  geom_text(aes(y = n + 80), vjust = 0, size = 6, size.unit = "pt") +
-  labs(x = NULL, y = "Intersection size") +
-  scale_y_continuous(limits = c(0, 4600), expand = c(0, 0)) +
-  theme_classic()
+
+data %>%
+  ggplot(aes(x = 1, y = as.numeric(virus_variant),
+             xend = 2, yend = as.numeric(bnab), color = ic80_bin)) +
+  geom_segment()
+
+data %>%
+  mutate(index = 1:40,
+         bnab_index = as.numeric(bnab),
+         vv_index = as.numeric(virus_variant)) %>%
+  pivot_longer(cols = c(bnab_index, vv_index)) %>%
+  ggplot(aes(x = name, y = as.numeric(value), group = index)) +
+    geom_path()
+
+
+# Create toy version ----
+
+tibble(
+  vv = rep(1:5, each = 8),
+  bnab = rep(1:8, times = 5),
+  index = 1:40
+) %>%
+  pivot_longer(-index) %>%
+  mutate(name = factor(name, levels = c("vv", "bnab"))) %>%
+  ggplot(aes(x = name, y = value, group = index)) +
+  geom_line()
+
+tibble(x = c(1, 1.5, 1.5, 2),
+       y = c(1, 1, 2, 2)) %>%
+  ggplot(aes(x = x, y = y)) +
+  geom_line() +
+  ggforce::geom_bspline()
+
   
-panel_b + panel_c
+vv_sep <- 1
+bnab_sep <- 0.57
 
-ggsave("figure_2bc_bar.png", width = 4, height = 3)
+tibble(
+  vv = rep(1:5, each = 8),
+  bnab = rep(1:8, times = 5),
+  index = 1:40) %>%
+  mutate(
+    vv_ypos_1 = (vv - 1) * (8 + vv_sep) + 0:7,
+    vv_ypos_2 = vv_ypos_1,
+    bnab_ypos_1 = (bnab - 1) * (5 + bnab_sep) + 0:4,
+    bnab_ypos_2 = bnab_ypos_1
+  ) %>%
+  pivot_longer(c(vv_ypos_1, vv_ypos_2, bnab_ypos_2, bnab_ypos_1),
+               values_to = "y") %>%
+  mutate(x = case_when(name == "vv_ypos_1" ~ 1,
+                       name == "vv_ypos_2" ~ 1.5,
+                       name == "bnab_ypos_2" ~ 1.5,
+                       name == "bnab_ypos_1" ~ 2)) %>%
+  ggplot(aes(x = x, y = y, group = index, color = as.character(vv))) +
+  ggforce::geom_bspline(show.legend = FALSE)
 
 
 
-## venn diagrams ----
+# Apply to real data ----
 
-group_labels <- d %>%
-  count(group) %>%
-  mutate(n = scales::label_number(big.mark = ",")(n),
-         label = glue("{group}\n(N = {n})")) %>%
-  pull(label)
+vv_sep <- 1
+bnab_sep <- 0.57
 
-set_n <- d %>%
-  summarize(set = paste(group, collapse = "_", sep = ""), .by = reaction) %>%
-  count(set) %>%
-  pivot_wider(names_from = "set", values_from = "n")
 
-tibble(x = c(-0.5, 0.5, 0),
-       y = c(0.25, 0.25, -1),
-       color = c("yellow", "blue", "green")) %>%
-  ggplot(aes(x = x, y = y, color = color)) +
-  geom_point(shape = 19, size = 60, alpha = 0.5) +
-  annotate(
-    geom = "text",
-    x = c(-0.75, 0.75, 0, 0, -0.3, 0.3, 0),
-    y = c(0.75, 0.75, -1.5, 0.5, -0.5, -0.5, -0.15),
-    label = scales::label_number(big.mark = ",")(
-      c(set_n$Commensal, set_n$Pathogen, set_n$Probiotic,
-        set_n$Commensal_Pathogen, set_n$Commensal_Probiotic, set_n$Pathogen_Probiotic,
-        set_n$Commensal_Pathogen_Probiotic)
-    ),
-    size = 8, size.unit = "pt"
+dodged_data <- data %>%
+  arrange(virus_variant, desc(ic80_bin), bnab) %>%
+  mutate(
+    vv_ypos_1 = (as.numeric(virus_variant) - 1) * (8 + vv_sep) + 0:7,
+    vv_ypos_2 = vv_ypos_1) %>%
+  arrange(bnab, desc(ic80_bin), virus_variant) %>%
+    mutate(
+    bnab_ypos_1 = (as.numeric(bnab) - 1) * (5 + bnab_sep) + 0:4,
+    bnab_ypos_2 = bnab_ypos_1
+  ) %>%
+  pivot_longer(c(vv_ypos_1, vv_ypos_2, bnab_ypos_2, bnab_ypos_1),
+               values_to = "y") %>%
+  mutate(x = case_when(name == "vv_ypos_1" ~ 1,
+                       name == "vv_ypos_2" ~ 1.5,
+                       name == "bnab_ypos_2" ~ 1.5,
+                       name == "bnab_ypos_1" ~ 2))
+
+left_label <- dodged_data %>%
+  filter(name == "vv_ypos_1") %>%
+  summarize(y = mean(y), .by = virus_variant) %>%
+  mutate(x = 0.9, hjust = 0.5) %>%
+  rename(label = virus_variant)
+
+right_label <- dodged_data %>%
+  filter(name == "bnab_ypos_1") %>%
+  summarize(y = mean(y), .by = bnab) %>%
+  mutate(x = 2.125, hjust = 0.5) %>%
+  rename(label = bnab)
+
+labels <- bind_rows(left_label, right_label)
+
+
+left_box <- dodged_data %>%
+  filter(name == "vv_ypos_1") %>%
+  summarize(ymin = min(y) - 0.5, ymax = max(y) + 0.5, .by = virus_variant) %>%
+  mutate(xmin = 0.8, xmax = 1) %>%
+  rename(label = virus_variant)
+
+right_box <- dodged_data %>%
+  filter(name == "bnab_ypos_1") %>%
+  summarize(ymin = min(y) - 0.5, ymax = max(y) + 0.5, .by = bnab) %>%
+  mutate(xmin = 2, xmax = 2.25) %>%
+  rename(label = bnab)
+
+boxes <- bind_rows(left_box, right_box)
+
+dodged_data %>%
+  mutate(index = fct_reorder(as.character(index), -ic80)) %>%
+  ggplot(aes(x = x, y = y, group = index, color = ic80_bin)) +
+  ggforce::geom_bspline(show.legend = FALSE, linewidth = 1.75) +
+  geom_rect(data = boxes,
+            aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax,
+                fill = label), color = "black", linewidth = 0.2,
+            inherit.aes = FALSE, show.legend = FALSE) +
+  geom_text(data = labels,
+            aes(x = x, y = y, label = label, hjust = hjust, color = label),
+            size = 6, size.unit = "pt",
+            inherit.aes = FALSE, show.legend = FALSE) +
+  labs(title = "Toggling (pos. 276/279)") +
+  scale_color_manual(
+    values = c(">25" = "#fee5d9", "10-25" = "#fcae91", "1-10" = "#fb6a4a",
+      "0.1-1" = "#de2d26", "<0.1" = "#a50f15",
+      "VRC07-523LS" = "white", "N6" = "white", "1-18" = "white"),
+    na.value = "black") +
+  scale_fill_manual(
+    values = c(
+      "V703_0860\nN276T" = "#1b9e77", "V703_0860\nN276I" = "#1b9e77",
+      "V703_2372\nD279Y" = "#d95f02", "V703_2372\nD279G" = "#d95f02",
+      "V703_2372\nD279A" = "#d95f02", 
+      "1-18" = "#404040", "N6" = "#5D5D5D", "CH235.12" = "#8C8C8C", 
+      "VRC01.23LS" = "#B4B4B4", "3BNC117" = "#A1A1A1",
+      "VRC07-523LS" = "#767676", "VRC_CH31" = "#C7C7C7", 
+      "VRC01" = "#D9D9D9" 
+    )
   ) +
-  annotate(
-    geom = "text",
-    x = c(-1.6, 1, -1.25), y = c(1.5, 1.4, -1.8), 
-    label = group_labels,
-    hjust = 0, lineheight = 0.8, size = 10, size.unit = "pt"
-  ) +
-  scale_color_identity() +
-  coord_cartesian(xlim = c(-1.5, 1.5), ylim = c(-2.1, 1.5)) +
-  theme(
-    panel.grid = element_blank(),
-    panel.background = element_blank(),
-    axis.ticks = element_blank(),
-    axis.text = element_blank(),
-    axis.title = element_blank()
-  )
+  coord_cartesian(expand = FALSE, clip = "off") +
+  theme(axis.title = element_blank(),
+        axis.text = element_blank(),
+        axis.ticks = element_blank(),
+        panel.grid = element_blank(),
+        panel.background = element_blank(),
+        plot.title = element_text(hjust = 0.5, size = 8),
+        plot.margin = margin(t = 5, r = 2, l = 2, b = 5))
 
-ggsave("figure_2bc_venn.png", width = 4, height = 3)
-
-
-
-## packaged upset plots ----
-
-d %>%
-  mutate(present = 1) %>%
-  pivot_wider(names_from = group, values_from = present, values_fill = 0) %>%
-  as.data.frame() %>%
-  upset(order.by = "degree", decreasing = FALSE)
-
-# ggsave("figure_2bc_upset.png", width = 4, height = 3)
-
-
-
-## diy upset plots ----
-
-group_counts <- d %>%
-  count(group)
-
-set_counts <- d %>%
-  summarize(set = paste(group, collapse = "_"), .by = reaction) %>%
-  count(set) %>%
-  mutate(set = fct_reorder(set, -n))
-
-all_combos <- expand_grid(group = group_counts$group, set = set_counts$set)
-
-table <- set_counts %>%
-  mutate(group = str_split(set, pattern = "_")) %>%
-  unnest(group) %>%
-  ggplot(aes(x = set, y = group, group = set)) +
-  annotate(
-    geom = "rect",
-    xmin = 0.5,
-    xmax = 7.5,
-    ymin = c(0.5, 2.5),
-    ymax = c(1.5, 3.5), fill = "gray90"
-  ) +
-  geom_point(data = all_combos, color = "gray60", size = 3) +
-  geom_point(size = 3) +
-  geom_line(size = 1) +
-  labs(x = NULL, y = NULL) +
-  coord_cartesian(xlim = c(0.5, 7.5), ylim = c(0.5, 3.5), expand = FALSE) +
-  theme_classic() +
-  theme(
-    axis.line = element_blank(),
-    axis.ticks = element_blank(),
-    axis.text.x = element_blank(),
-    axis.text.y = element_text(hjust = 0.5, margin = margin(l = -3, r = 4))
-  )
-
-top_bar <- set_counts %>%
-  ggplot(aes(x = set, y = n, label = scales::label_number(big.mark = ",")(n))) +
-  geom_col(width = 0.6, fill = "black") +
-  geom_text(vjust = -0.4, size = 8, size.unit = "pt") +
-  coord_cartesian(xlim = c(0.5, 7.5), ylim = c(0, 2800), expand = FALSE) +
-  scale_x_discrete() +
-  labs(x = NULL, y = "Intersection\nSize") +
-  theme_classic() +
-  theme(
-    axis.ticks.x = element_blank(),
-    axis.text.x = element_blank(),
-    axis.title.y = element_text(margin = margin(r = -20))
-  )
-
-side_bar <- group_counts %>%
-  ggplot(aes(x = n, y = group)) +
-  geom_col(fill = "black", width = 0.6) +
-  labs(x = "Set Size", y = NULL) +
-  coord_cartesian(ylim = c(0.5, 3.5), xlim = c(0, 4500), expand = FALSE) +
-  scale_x_continuous(transform = "reverse",
-                     breaks = c(0, 2000, 4000)) +
-  theme_classic() +
-  theme(
-    axis.ticks.y = element_blank(),
-    axis.text.y = element_blank(),
-    axis.line.y = element_blank(),
-  )
-
-(plot_spacer() + top_bar + side_bar + table) +
-  plot_layout(nrow = 2, widths = c(0.5, 1), heights = c(0.5, 1),
-              guides = "collect", axes = "collect", axis_titles = "collect") &
-  theme(plot.margin = margin(2, 2, 2, 2))
-
-ggsave("figure_2bc_diyupset.png", width = 4, height = 3)
-
-
-## refactored upset plots ----
-
-table_counts <- set_counts %>%
-  mutate(group = str_split(set, pattern = "_")) %>%
-  unnest(group) %>%
-  inner_join(group_counts, by = "group") %>%
-  mutate(group = glue("{group}\n(N = {n.y})")) %>%
-  select(set, n = n.x, group)
-
-all_combos <- expand_grid(group = unique(table_counts$group),
-                          set = unique(table_counts$set))
-
-
-table_counts %>%
-  ggplot(aes(x = set, y = group, group = set, color = n)) +
-  annotate(
-    geom = "rect",
-    xmin = 0.5,
-    xmax = 7.5,
-    ymin = c(0.5, 2.5),
-    ymax = c(1.5, 3.5), fill = "gray90"
-  ) +
-  geom_point(data = all_combos, color = "gray60", size = 4) +
-  geom_point(size = 4) +
-  geom_line(size = 1.5) +
-  geom_text(data = set_counts,
-            aes(label = scales::label_number(big.mark = ",")(n)), y = 3.7,
-            size = 8, size.unit = "pt", color = "black") +
-  labs(x = NULL, y = NULL) +
-  coord_cartesian(xlim = c(0.5, 7.5), ylim = c(0.5, 3.5),
-                  expand = FALSE, clip = "off") +
-  scale_color_viridis_c(direction = -1) +
-  theme_classic() +
-  theme(
-    axis.line = element_blank(),
-    axis.ticks = element_blank(),
-    axis.text.x = element_blank(),
-    axis.text.y = element_text(hjust = 0),
-    plot.margin = margin(t = 20, r = 3, b = 3, l = 3),
-    legend.position = "none"
-  )
-
-ggsave("figure_2bc_refactor.png", width = 4, height = 2)
+ggsave("figure_5c.png", width = 3.75, height = 2.5)
 ```
